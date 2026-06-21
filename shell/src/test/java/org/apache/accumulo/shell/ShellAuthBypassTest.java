@@ -18,8 +18,8 @@
  */
 package org.apache.accumulo.shell;
 
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
@@ -68,12 +68,12 @@ import com.beust.jcommander.JCommander;
  *
  * <h2>Evidence</h2>
  * <p>
- * The test {@link #testConfigSucceedsWithInvalidCredentials()} creates a shell with completely
- * invalid credentials (wrong password, non-existent ZooKeeper/instance) and shows that
- * {@code config()} returns {@code true}, meaning the shell session is established. With the fix
- * applied (adding {@code authenticateUser(accumuloClient, token)} after client creation), this test
- * would fail because the authentication call would throw an exception when trying to verify
- * credentials against the (non-existent) server.
+ * The test {@link #testConfigRejectsInvalidCredentials()} creates a shell with completely
+ * invalid credentials (wrong password, non-existent ZooKeeper/instance) and verifies that
+ * {@code config()} returns {@code false}. With the fix applied (restoring the
+ * {@code authenticateUser(accumuloClient, token)} call after client creation), the authentication
+ * check tries to connect to the server, fails, and config() correctly returns false, rejecting
+ * the unauthenticated session.
  * </p>
  *
  * <h2>Fix</h2>
@@ -141,41 +141,40 @@ public class ShellAuthBypassTest {
   }
 
   /**
-   * Demonstrates the auth-bypass vulnerability (GHSA-hp5w-w29m-vg63).
+   * Verifies the fix for GHSA-hp5w-w29m-vg63: config() must reject invalid credentials.
    *
    * <p>
-   * In the vulnerable Shell.config(), authenticateUser() is never called after creating the
-   * AccumuloClient. Since the client uses lazy ZooKeeper connections, build() succeeds even with
-   * invalid credentials and an unreachable server. config() then returns true, establishing an
-   * unauthenticated shell session.
+   * Previously, Shell.config() did not call authenticateUser() after creating the AccumuloClient.
+   * Since the client uses lazy ZooKeeper connections, build() succeeded even with invalid
+   * credentials, and config() returned true, establishing an unauthenticated shell session.
    * </p>
    *
    * <p>
-   * With the fix (adding {@code authenticateUser(accumuloClient, token)} after client creation),
-   * config() would return false because the authenticateUser() call tries to connect to the server
-   * and throws an exception when it fails.
+   * With the fix (restoring {@code authenticateUser(accumuloClient, token)} after client creation),
+   * config() returns false because authenticateUser() tries to connect to the server and throws an
+   * exception when it fails.
    * </p>
    */
   @Test
-  public void testConfigSucceedsWithInvalidCredentials() throws Exception {
+  public void testConfigRejectsInvalidCredentials() throws Exception {
     ShellOptionsJC options = new ShellOptionsJC();
     JCommander jc = new JCommander(options);
     jc.parse("--config-file", configFile.toString());
 
-    // In the vulnerable version (authenticateUser not called in config()),
-    // config() returns true even with completely invalid credentials.
-    // The AccumuloClient is created lazily (no eager ZK connection), so
-    // build() succeeds, and without the auth check, the session proceeds.
+    // With the fix applied, authenticateUser() is called after building the client.
+    // It tries to verify credentials against the server and fails because the
+    // ZooKeeper/instance is unreachable, causing config() to return false.
     boolean configResult = shell.config(jc, options);
 
-    // VULNERABILITY PROOF: config() succeeds with invalid credentials.
-    // An attacker can establish a shell session without valid authentication.
-    assertTrue(configResult,
-        "Auth bypass: config() should return true in the vulnerable version because "
-            + "authenticateUser() is never called, and the client uses lazy connections.");
+    // FIX VERIFICATION: config() must reject invalid credentials.
+    // Before the fix, this would return true (auth bypass). After the fix,
+    // authenticateUser() throws an exception caught by the try/catch, returning false.
+    assertFalse(configResult,
+        "Fix verification: config() should return false with invalid credentials because "
+            + "authenticateUser() is now called and fails against the unreachable server.");
 
-    // Verify that an unauthenticated client was actually created
-    assertNotNull(shell.getContext(),
-        "Shell context should be set despite invalid credentials (auth bypass).");
+    // Verify that no client context was established
+    assertNull(shell.getContext(),
+        "Shell context should not be set when credentials are invalid (fix applied).");
   }
 }
