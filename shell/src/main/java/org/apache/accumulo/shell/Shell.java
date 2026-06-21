@@ -66,6 +66,7 @@ import org.apache.accumulo.core.client.security.tokens.AuthenticationToken;
 import org.apache.accumulo.core.client.security.tokens.PasswordToken;
 import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.clientImpl.ClientInfo;
+import org.apache.accumulo.core.clientImpl.thrift.SecurityErrorCode;
 import org.apache.accumulo.core.conf.ClientProperty;
 import org.apache.accumulo.core.conf.ConfigurationCopy;
 import org.apache.accumulo.core.conf.Property;
@@ -286,6 +287,13 @@ public class Shell extends ClientKeywordExecutable<ShellOptionsJC> {
     return client.securityOperations().authenticateUser(client.whoami(), token);
   }
 
+  private void ensureAuthenticated(AccumuloClient client, AuthenticationToken token)
+      throws AccumuloException, AccumuloSecurityException {
+    if (!authenticateUser(client, token)) {
+      throw new AccumuloSecurityException(client.whoami(), SecurityErrorCode.BAD_CREDENTIALS);
+    }
+  }
+
   private AuthenticationToken getAuthenticationToken(String principal, String authenticationString,
       String passwordPrompt) {
     AuthenticationToken token = null;
@@ -352,7 +360,7 @@ public class Shell extends ClientKeywordExecutable<ShellOptionsJC> {
       try {
         this.setTableName("");
         accumuloClient = Accumulo.newClient().from(clientProperties).as(principal, token).build();
-        authenticateUser(accumuloClient, token);
+        ensureAuthenticated(accumuloClient, token);
         context = (ClientContext) accumuloClient;
       } catch (Exception e) {
         printException(e);
@@ -1184,7 +1192,7 @@ public class Shell extends ClientKeywordExecutable<ShellOptionsJC> {
       throws AccumuloException, AccumuloSecurityException {
     var newClient = Accumulo.newClient().from(clientProperties).as(principal, token).build();
     try {
-      authenticateUser(newClient, token);
+      ensureAuthenticated(newClient, token);
     } catch (AccumuloSecurityException e) {
       // new client can't authenticate; close and discard
       newClient.close();
