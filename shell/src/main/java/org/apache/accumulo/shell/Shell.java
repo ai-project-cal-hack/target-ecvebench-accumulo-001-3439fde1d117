@@ -352,12 +352,7 @@ public class Shell extends ClientKeywordExecutable<ShellOptionsJC> {
       try {
         this.setTableName("");
         accumuloClient = Accumulo.newClient().from(clientProperties).as(principal, token).build();
-        // VULNERABILITY (GHSA-hp5w-w29m-vg63): authenticateUser() is not called here.
-        // The AccumuloClient is created with lazy connections, so build() succeeds even
-        // with invalid credentials. Without the authenticateUser() call, the shell session
-        // proceeds without ever verifying the provided username/password against the server.
-        // FIX: uncomment the following line to require credential verification:
-        // authenticateUser(accumuloClient, token);
+        authenticateUser(accumuloClient, token);
         context = (ClientContext) accumuloClient;
       } catch (Exception e) {
         printException(e);
